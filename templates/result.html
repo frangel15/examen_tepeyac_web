@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resultado del examen</title><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head>
+<body><main class="result-wrap">
+<section class="panel result">
+{% if error %}
+<div class="error-icon">!</div><h1>No se pudo enviar el examen</h1><p>{{ error }}</p>
+<a class="back" href="{{ url_for('index') }}">Regresar al examen</a>
+{% else %}
+<div class="success-icon">✓</div><h1>¡Examen enviado!</h1>
+<p>Tu respuesta se guardó correctamente.</p>
+<div class="score">{{ score }}<small>/ 10</small></div>
+<p>{{ correct }} aciertos de {{ total }} preguntas.</p>
+<p class="small">Puedes avisar a tu maestro que terminaste.</p>
+{% endif %}
+</section></main></body></html>

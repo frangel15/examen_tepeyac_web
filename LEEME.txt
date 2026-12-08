@@ -1,0 +1,51 @@
+# Examen web - Instituto Tepeyac
+
+Aplicación web para que los alumnos contesten el examen P1T2 desde un navegador. Las respuestas se califican automáticamente y se agregan como una nueva fila en un solo archivo Excel (`resultados_examen.xlsx`).
+
+## Requisitos
+- Windows 10/11
+- Python 3.10 o posterior
+- Conexión a la misma red Wi-Fi/LAN para que varios equipos puedan entrar al servidor local
+
+## Instalación (una sola vez)
+1. Instala Python desde https://www.python.org/downloads/ y marca **Add Python to PATH** durante la instalación.
+2. Extrae el ZIP en una carpeta de la computadora que funcionará como servidor.
+3. Abre esa carpeta, haz clic en la barra de dirección del Explorador, escribe `cmd` y presiona Enter.
+4. Ejecuta:
+
+   ```bash
+   py -m pip install -r requirements.txt
+   ```
+
+## Iniciar el examen
+En esa misma ventana ejecuta:
+
+```bash
+py app.py
+```
+
+Deja esa ventana abierta durante el examen. El servidor estará escuchando en el puerto 5000.
+
+- En la computadora servidor: `http://localhost:5000`
+- En los demás equipos conectados a la misma red: `http://IP-DE-LA-COMPUTADORA:5000`
+
+Para encontrar la IP de la computadora servidor, abre otra ventana de CMD y ejecuta `ipconfig`. Busca la dirección IPv4 de la conexión Wi-Fi o Ethernet (por ejemplo, `192.168.1.25`). Los alumnos entrarían a `http://192.168.1.25:5000`.
+
+Si Windows pregunta si permite el acceso de Python a redes privadas, permite el acceso en redes privadas. No compartas el puerto en redes públicas.
+
+## Archivo Excel
+El archivo `resultados_examen.xlsx` se crea automáticamente en la misma carpeta que `app.py` cuando inicia la aplicación o se recibe el primer envío. Cada envío agrega una fila en la hoja **Respuestas**. Incluye fecha/hora, alumno, grado, grupo, respuestas P1–P25, aciertos y calificación sobre 10.
+
+También se puede descargar el Excel desde `http://IP-DE-LA-COMPUTADORA:5000/descargar` (desde la computadora servidor o un equipo de la misma red).
+
+## Importante
+- La computadora servidor debe permanecer encendida y con `py app.py` ejecutándose durante el examen.
+- Todos los alumnos deben conectarse a la dirección IP de esa misma computadora; así escriben en el mismo Excel.
+- Haz una copia de seguridad del Excel al terminar.
+- Esta versión no limita que un alumno envíe más de una vez. Si necesitas evitar duplicados, se puede agregar un control.
+- La página muestra la calificación al alumno al terminar. Si prefieres que solo el docente vea la calificación, se puede ajustar.
+- El archivo Excel se guarda en el equipo servidor; no se guarda automáticamente en la computadora del alumno.
+- Si quieres que accedan desde fuera de la escuela o desde distintas redes, será necesario publicar la aplicación en un servidor de Internet con almacenamiento persistente.
+
+## Contenido
+El examen contiene 25 reactivos de opción múltiple. Las secciones de verdadero/falso, relación de columnas y comprensión del documento original se adaptaron a preguntas seleccionables para cumplir el formato solicitado.

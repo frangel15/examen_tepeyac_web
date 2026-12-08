@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examen P1T2 | Instituto Tepeyac</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <div class="brand">INSTITUTO TEPEYAC</div>
+  <div class="sub">EDUCACIÓN Y ASISTENCIA SOCIAL FEMENINA A.C.</div>
+  <h1>Examen P1T2</h1>
+  <p>Computación · Ciclo escolar 2026–2027</p>
+</header>
+<main>
+<form method="post" action="{{ url_for('submit') }}" id="examForm">
+  <section class="panel student">
+    <h2>Datos del alumno</h2>
+    <label>Nombre completo
+      <input name="student_name" required maxlength="120" placeholder="Escribe tu nombre y apellidos">
+    </label>
+    <div class="two">
+      <label>Grado
+        <select name="grade" required>
+          <option value="">Selecciona</option><option>1°</option>
+        </select>
+      </label>
+      <label>Grupo
+        <select name="group" required>
+          <option value="">Selecciona</option><option>A</option><option>B</option>
+        </select>
+      </label>
+    </div>
+  </section>
+  <div class="intro"><strong>Instrucciones:</strong> Lee cuidadosamente cada pregunta y selecciona una sola respuesta. Todas las preguntas son obligatorias. El examen tiene 25 preguntas y cada una vale 1 punto.</div>
+  {% for q in questions %}
+  {% set question_index = loop.index0 %}
+  <section class="panel question">
+    <div class="qtitle"><span class="num">{{ loop.index }}</span><h3>{{ q[0] }}</h3></div>
+    <div class="options">
+      {% for option in q[1] %}
+      <label class="option">
+        <input type="radio" name="q{{ question_index }}" value="{{ loop.index0 }}" required>
+        <span class="letter">{{ "ABCD"[loop.index0] if q[1]|length == 4 else ("V" if loop.index0 == 0 else "F") }}</span>
+        <span>{{ option }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <button class="submit" type="submit">Enviar examen</button>
+  <p class="privacy">Verifica tus respuestas antes de enviar. Una vez enviado, el resultado se registra en el sistema.</p>
+</form>
+</main>
+<script>
+document.getElementById("examForm").addEventListener("submit", function(e) {
+  if (!this.reportValidity()) { e.preventDefault(); return; }
+  if (!confirm("¿Estás seguro de que deseas enviar tu examen? Revisa que hayas contestado todas las preguntas.")) e.preventDefault();
+});
+</script>
+</body></html>
