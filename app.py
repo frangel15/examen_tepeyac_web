@@ -49,14 +49,29 @@ def ip_address():
     return request.remote_addr or "desconocida"
 
 def ensure_results():
+    headers = ["Fecha y hora", "Examen", "Nombre del alumno", "Grado", "Grupo",
+               "Aciertos", "Total", "Calificación", "Dirección IP", "Tipo de envío", "Respuestas"]
     if not EXCEL_FILE.exists():
         wb = Workbook()
         ws = wb.active
         ws.title = "Resultados"
-        ws.append(["Fecha y hora", "Examen", "Nombre del alumno", "Grado", "Grupo",
-                   "Aciertos", "Total", "Calificación", "Dirección IP", "Tipo de envío", "Respuestas"])
+        ws.append(headers)
         style_sheet(ws)
         wb.save(EXCEL_FILE)
+        return
+    # Conserva hojas antiguas (por ejemplo, "Respuestas") y agrega la nueva hoja.
+    wb = load_workbook(EXCEL_FILE)
+    if "Resultados" not in wb.sheetnames:
+        ws = wb.create_sheet("Resultados")
+        ws.append(headers)
+        style_sheet(ws)
+        wb.save(EXCEL_FILE)
+    else:
+        ws = wb["Resultados"]
+        if ws.max_row == 1 and ws.max_column == 1 and ws["A1"].value is None:
+            ws.append(headers)
+            style_sheet(ws)
+            wb.save(EXCEL_FILE)
 
 def style_sheet(ws):
     ws.freeze_panes = "A2"
