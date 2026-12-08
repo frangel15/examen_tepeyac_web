@@ -53,9 +53,40 @@
 </form>
 </main>
 <script>
-document.getElementById("examForm").addEventListener("submit", function(e) {
-  if (!this.reportValidity()) { e.preventDefault(); return; }
-  if (!confirm("¿Estás seguro de que deseas enviar tu examen? Revisa que hayas contestado todas las preguntas.")) e.preventDefault();
-});
+(() => {
+  const form = document.getElementById("examForm");
+  let envioIniciado = false;
+
+  form.addEventListener("submit", function(e) {
+    if (envioIniciado) { e.preventDefault(); return; }
+    if (!this.reportValidity()) { e.preventDefault(); return; }
+    if (!confirm("¿Estás seguro de que deseas enviar tu examen? Revisa que hayas contestado todas las preguntas.")) {
+      e.preventDefault();
+      return;
+    }
+    envioIniciado = true;
+  });
+
+  function enviarAutomaticamente() {
+    if (envioIniciado) return;
+    envioIniciado = true;
+    const datos = new FormData(form);
+    datos.set("auto_submit", "1");
+    if (navigator.sendBeacon) {
+      const enviado = navigator.sendBeacon(form.action, datos);
+      if (!enviado) {
+        fetch(form.action, { method: "POST", body: datos, keepalive: true }).catch(() => {});
+      }
+    } else {
+      fetch(form.action, { method: "POST", body: datos, keepalive: true }).catch(() => {});
+    }
+    document.body.innerHTML = '<main class="result-wrap"><section class="panel result"><div class="success-icon">✓</div><h1>Examen enviado automáticamente</h1><p>El sistema intentó guardar las respuestas que llevabas contestadas al salir de esta página.</p><p class="small">No cierres el navegador hasta que tu maestro confirme el registro.</p></section></main>';
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") enviarAutomaticamente();
+  });
+  window.addEventListener("pagehide", enviarAutomaticamente);
+})();
 </script>
 </body></html>
