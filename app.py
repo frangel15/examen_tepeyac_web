@@ -6,6 +6,7 @@ from openpyxl.utils import get_column_letter
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
+import sqlite3
 import os
 
 app = Flask(__name__)
@@ -13,7 +14,30 @@ app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
 BASE_DIR = Path(__file__).resolve().parent
 EXCEL_FILE = Path(os.environ.get("EXCEL_FILE", BASE_DIR / "resultados_examen.xlsx"))
+DB_FILE = BASE_DIR / "control_envios.sqlite3"
 excel_lock = Lock()
+
+
+def client_ip():
+    # En la red local, Flask recibe la IP privada del equipo del alumno.
+    return request.remote_addr or "desconocida"
+
+
+def init_database():
+    with sqlite3.connect(DB_FILE) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS envios (
+            ip TEXT PRIMARY KEY,
+            nombre TEXT NOT NULL,
+            fecha TEXT NOT NULL,
+            calificacion REAL NOT NULL,
+            tipo TEXT NOT NULL
+        )""")
+
+
+def already_submitted(ip):
+    init_database()
+    with sqlite3.connect(DB_FILE) as db:
+        return db.execute("SELECT 1 FROM envios WHERE ip = ?", (ip,)).fetchone() is not None
 
 # Examen adaptado a opción múltiple. Cada reactivo vale 1 punto.
 QUESTIONS = [
@@ -187,14 +211,18 @@ def style_sheet(ws):
 
 @app.route("/", methods=["GET"])
 def index():
+    ip = client_ip()
+    if already_submitted(ip):
+        return render_template("result.html", error="Este equipo ya registró un examen. No es posible realizar un segundo envío desde la misma dirección IP."), 403
     return render_template("exam.html", questions=QUESTIONS, letters=LETTERS)
 
 @app.route("/enviar", methods=["POST"])
 def submit():
+    ip = client_ip()
     name = request.form.get("student_name", "").strip()
     grade = request.form.get("grade", "").strip()
     group = request.form.get("group", "").strip()
-
+    automatic = request.form.get("auto_submit", "") == "1"
     if not name or not grade or not group:
         return render_template("result.html", error="Completa tu nombre, grado y grupo."), 400
 
@@ -202,10 +230,15 @@ def submit():
     correct = 0
     for i, question in enumerate(QUESTIONS):
         raw = request.form.get(f"q{i}")
+        if raw is None or raw == "":
+            if automatic:
+                answers.append("")
+                continue
+            return render_template("result.html", error=f"Falta responder la pregunta {i+1}. Regresa al examen y complétala."), 400
         try:
             selected = int(raw)
         except (TypeError, ValueError):
-            return render_template("result.html", error=f"Falta responder la pregunta {i+1}. Regresa al examen y complétala."), 400
+            return render_template("result.html", error="Se recibió una respuesta no válida."), 400
         if selected < 0 or selected >= len(question[1]):
             return render_template("result.html", error="Se recibió una respuesta no válida."), 400
         answers.append(LETTERS[selected] if len(question[1]) == 4 else ("V" if selected == 0 else "F"))
@@ -214,20 +247,37 @@ def submit():
 
     total = len(QUESTIONS)
     score = round(correct / total * 10, 2)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    tipo = "Automático (salió de la página)" if automatic else "Manual"
 
-    with excel_lock:
-        ensure_workbook()
-        wb = load_workbook(EXCEL_FILE)
-        ws = wb["Respuestas"]
-        row = [
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            name, grade, group
-        ] + answers + [correct, total, score]
-        ws.append(row)
-        for cell in ws[ws.max_row]:
-            cell.alignment = Alignment(vertical="center")
-        style_sheet(ws)
-        wb.save(EXCEL_FILE)
+    # El bloqueo y la clave única por IP evitan dos registros simultáneos.
+    with excel_lock, sqlite3.connect(DB_FILE, timeout=30) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM envios WHERE ip = ?", (ip,)).fetchone():
+            db.rollback()
+            return render_template("result.html", error="Este equipo ya registró un examen. No se aceptan segundos envíos desde la misma dirección IP."), 403
+        try:
+            ensure_workbook()
+            wb = load_workbook(EXCEL_FILE)
+            ws = wb["Respuestas"]
+            if ws.max_row == 1 and ws.max_column == 1 and ws["A1"].value is None:
+                ws.delete_rows(1)
+            # Agrega las columnas nuevas sin borrar los resultados anteriores.
+            if ws.cell(1, ws.max_column).value != "Dirección IP":
+                ws.cell(1, ws.max_column + 1, "Dirección IP")
+                ws.cell(1, ws.max_column + 2, "Tipo de envío")
+            row = [now, name, grade, group] + answers + [correct, total, score, ip, tipo]
+            ws.append(row)
+            for cell in ws[ws.max_row]:
+                cell.alignment = Alignment(vertical="center")
+            style_sheet(ws)
+            wb.save(EXCEL_FILE)
+            db.execute("INSERT INTO envios (ip, nombre, fecha, calificacion, tipo) VALUES (?, ?, ?, ?, ?)",
+                       (ip, name, now, score, tipo))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
     return render_template("result.html", score=score, correct=correct, total=total)
 
@@ -238,5 +288,6 @@ def download():
     return send_file(EXCEL_FILE, as_attachment=True, download_name="resultados_examen.xlsx")
 
 if __name__ == "__main__":
+    init_database()
     ensure_workbook()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False, threaded=True)
