@@ -1,58 +1,69 @@
-# Examen web - Instituto Tepeyac
+# Plataforma de exámenes - Instituto Tepeyac
 
-Aplicación web local para que los alumnos contesten el examen desde equipos conectados a la misma red. Las respuestas se califican automáticamente y se agregan a un solo archivo Excel en la computadora que funciona como servidor.
+Aplicación web local con dos áreas: maestro y alumnos. El maestro crea exámenes a partir de archivos Excel, conserva sus enlaces y descarga los resultados en un solo libro Excel.
 
 ## Requisitos
 - Windows 10/11
 - Python 3.10 o posterior
-- Todos los equipos conectados a la misma red Wi-Fi/LAN
+- Equipos conectados a la misma red Wi-Fi/LAN
 
-## Instalación (una sola vez)
-1. Instala Python desde https://www.python.org/downloads/ y marca **Add Python to PATH** durante la instalación.
-2. Descarga el proyecto desde GitHub o extrae el ZIP en una carpeta de la computadora que funcionará como servidor.
-3. Abre esa carpeta, haz clic en la barra de dirección del Explorador, escribe `cmd` y presiona Enter.
-4. Ejecuta:
-
-   ```bash
-   py -m pip install -r requirements.txt
-   ```
-
-## Iniciar el examen
-En esa misma ventana ejecuta:
+## Actualizar o instalar
+Abre la carpeta del proyecto en VS Code y en Terminal > New Terminal ejecuta:
 
 ```bash
+py -m pip install -r requirements.txt
 py app.py
 ```
 
-Deja esa ventana abierta durante todo el examen.
+Mantén abierta la terminal mientras se aplican los exámenes. En el servidor abre http://localhost:5000. Los alumnos entran usando http://IP-DE-TU-COMPUTADORA:5000.
 
-- En la computadora servidor: `http://localhost:5000`
-- En los demás equipos: `http://IP-DE-LA-COMPUTADORA:5000`
+## Primera configuración del maestro
+1. Abre la página desde la computadora servidor.
+2. Selecciona "Configurar acceso de maestro".
+3. Crea una contraseña de al menos 8 caracteres.
+4. En adelante entra desde "Apartado del maestro" e inicia sesión.
 
-Para encontrar la IP de la computadora servidor, abre otra ventana de CMD y ejecuta `ipconfig`. Busca la dirección IPv4 de la conexión Wi-Fi o Ethernet (por ejemplo, `192.168.1.25`). Los alumnos entrarán a `http://192.168.1.25:5000`.
+La contraseña se almacena como hash en la base de datos local. No compartas la contraseña del maestro con los alumnos.
 
-Si Windows pregunta si permite el acceso de Python a redes, permite el acceso en **redes privadas**. No habilites el acceso en redes públicas. Si los alumnos no pueden entrar, revisa que la red permita la comunicación entre dispositivos y que el Firewall de Windows permita Python en redes privadas.
+## Crear un examen desde Excel
+1. Inicia sesión en el panel del maestro.
+2. Descarga "Plantilla Excel".
+3. Llena las filas con tus preguntas y guarda el archivo como .xlsx.
+4. Selecciona "Crear examen desde Excel", escribe el título y sube el archivo.
+5. El sistema valida las preguntas, crea el examen y genera un enlace único que queda guardado en el panel.
+6. Copia el enlace y compártelo con el grupo.
 
-## Archivo Excel y control de envíos
-- Los resultados se guardan en `resultados_examen.xlsx`, en la carpeta del proyecto.
-- El Excel incluye fecha/hora, alumno, grado, grupo, respuestas, aciertos, calificación, dirección IP y tipo de envío (manual o automático).
-- El archivo `control_envios.sqlite3` guarda el registro de IP que ya envió. No lo borres durante el examen.
-- El sistema acepta un solo envío por dirección IP. Si un alumno ya envió desde ese equipo, no podrá volver a entrar al examen desde esa misma IP.
-- Si necesitas reiniciar el examen para otro grupo o aplicación, primero detén el servidor y haz una copia de seguridad. Después elimina `control_envios.sqlite3`. Esto reinicia el control de IP, pero **no borra** los resultados del Excel.
-- Descarga el Excel desde `http://IP-DE-LA-COMPUTADORA:5000/descargar`.
+### Columnas de la plantilla
+- Pregunta: enunciado.
+- Tipo: escribe opcion_multiple o verdadero_falso.
+- Opcion A, Opcion B, Opcion C, Opcion D: opciones para preguntas de opción múltiple. Se permiten de 2 a 4.
+- Correcta: letra A, B, C o D. Para verdadero/falso utiliza V o F.
 
-## Envío automático y límites
-- Si el alumno cambia de pestaña, minimiza el navegador o abandona la página, el navegador intenta enviar automáticamente las respuestas contestadas hasta ese momento.
-- Las preguntas sin responder quedan vacías y cuentan como incorrectas.
-- El envío automático depende de que el navegador alcance a comunicarse con el servidor. No se puede garantizar si se apaga el equipo, se pierde la red o el navegador se cierra de forma abrupta.
-- La detección de cambio de pestaña puede enviar el examen aunque el alumno solo haya cambiado accidentalmente de ventana. Indica a los alumnos que no salgan de la página durante la evaluación.
-- La restricción es por IP, no por identidad del alumno. En una red local normalmente cada computadora tiene una IP privada diferente, pero conviene reservar las IP de los equipos o evitar que cambien durante el examen. Si dos alumnos usan el mismo equipo, el segundo quedará bloqueado.
+Para verdadero/falso se muestran automáticamente las opciones Verdadero y Falso. Cada pregunta vale lo mismo y la calificación se calcula sobre 10.
 
-## Recomendaciones antes de aplicarlo
-1. Ejecuta una prueba con dos computadoras diferentes conectadas a la misma red.
-2. Comprueba que ambas puedan abrir el examen usando la IP local del servidor.
-3. Envía una prueba desde cada equipo y verifica que aparezcan dos filas en el Excel.
-4. Comprueba que el segundo intento desde el mismo equipo sea rechazado.
-5. Haz una copia de seguridad del Excel al terminar.
+No cambies los nombres de los encabezados de la primera fila. Cada pregunta debe ocupar una fila.
 
-La computadora servidor debe permanecer encendida, conectada a la red y con `py app.py` ejecutándose durante todo el examen. El archivo Excel se guarda en esa computadora, no en los equipos de los alumnos.
+## Editar, publicar y cerrar
+- En "Mis exámenes" puedes copiar el enlace permanente y ver cuántos envíos tiene.
+- "Editar" permite modificar el título, descripción y preguntas en un editor JSON. Conserva la estructura y los nombres de las propiedades: question, type, options y correct.
+- "Cerrar examen" impide nuevos accesos; puedes volver a publicarlo después.
+- El enlace se mantiene guardado aunque cierres el servidor o apagues la computadora. Para usarlo, el servidor debe estar encendido y funcionando.
+
+Importante: si modificas un examen después de que algunos alumnos ya lo contestaron, los nuevos intentos usarán las preguntas modificadas. Evita editarlo mientras esté en aplicación.
+
+## Resultados
+Todos los envíos de todos los exámenes se agregan a la hoja "Resultados" del archivo resultados_examen.xlsx. Desde el panel del maestro utiliza "Descargar resultados".
+
+Si ya tenías un archivo Excel de la versión anterior con la hoja "Respuestas", el sistema conserva esa hoja y crea una nueva hoja "Resultados" para los exámenes dinámicos.
+
+## Control de un solo envío
+El sistema bloquea un segundo envío desde la misma dirección IP para el mismo examen. Esto permite que una misma computadora participe en diferentes exámenes, pero impide dos envíos del mismo examen desde esa IP. Si varios alumnos comparten una computadora, solo el primero podrá enviar.
+
+El navegador intenta enviar automáticamente las respuestas cuando el alumno cambia de pestaña o abandona la página. Esta función depende del navegador y de la conexión; no se puede garantizar si se apaga el equipo o se pierde la red. Cambiar de ventana puede provocar el envío, así que indica a los alumnos que no salgan de la página.
+
+## Archivos locales importantes
+- examenes.sqlite3: exámenes, enlaces, contraseña cifrada y control de envíos. No lo borres.
+- resultados_examen.xlsx: libro consolidado de resultados. Haz copias de seguridad.
+- control_envios.sqlite3: base de datos de la versión anterior; esta versión ya no la utiliza.
+
+La computadora servidor debe permanecer encendida y conectada a la red durante la evaluación. Si Windows pregunta por el acceso de Python, permite el acceso en redes privadas.
