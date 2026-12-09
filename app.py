@@ -129,7 +129,7 @@ def parse_xlsx(file):
             options = ["Verdadero", "Falso"]
         else:
             kind = "multiple"
-            options = [str(cell(f"opcion {letter}") or "").strip() for letter in LETTERS]
+            options = [str(cell(f"opcion {letter.lower()}") or "").strip() for letter in LETTERS]
             options = [x for x in options if x]
             correct = str(cell("correcta") or "").strip().upper()
         questions.append({"question": str(cell("pregunta")).strip(), "type": kind,
