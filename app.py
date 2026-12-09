@@ -269,11 +269,17 @@ def submit_exam(slug):
     if not exam: return "Examen no encontrado", 404
     if not exam["active"]: return render_template("result.html", error="Este examen está cerrado."), 403
     questions = json.loads(exam["questions"])
+    automatic = request.form.get("auto_submit") == "1"
     name = request.form.get("student_name","").strip()
     grade = request.form.get("grade","").strip()
     group = request.form.get("group","").strip()
-    automatic = request.form.get("auto_submit") == "1"
-    if not name or not grade or not group:
+    # El envío automático por cambio de pestaña también debe quedar registrado
+    # aunque el alumno todavía no haya completado sus datos personales.
+    if automatic:
+        name = name or "No proporcionado (envío automático)"
+        grade = grade or "No proporcionado"
+        group = group or "No proporcionado"
+    elif not name or not grade or not group:
         return render_template("result.html", error="Completa tu nombre, grado y grupo."), 400
     selected, correct, answers = [], 0, []
     for i, q in enumerate(questions):
