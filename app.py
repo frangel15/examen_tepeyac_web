@@ -1,293 +1,330 @@
-
-from flask import Flask, render_template, request
+from flask import Flask, render_template, request, redirect, url_for, session, flash, send_file
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
-from datetime import datetime
 from pathlib import Path
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
+from datetime import datetime
 from threading import Lock
-import sqlite3
-import os
+import sqlite3, os, json, secrets, re, io
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
-
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 BASE_DIR = Path(__file__).resolve().parent
-EXCEL_FILE = Path(os.environ.get("EXCEL_FILE", BASE_DIR / "resultados_examen.xlsx"))
-DB_FILE = BASE_DIR / "control_envios.sqlite3"
+DB_FILE = BASE_DIR / "examenes.sqlite3"
+EXCEL_FILE = BASE_DIR / "resultados_examen.xlsx"
 excel_lock = Lock()
-
-
-def client_ip():
-    # En la red local, Flask recibe la IP privada del equipo del alumno.
-    return request.remote_addr or "desconocida"
-
-
-def init_database():
-    with sqlite3.connect(DB_FILE) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS envios (
-            ip TEXT PRIMARY KEY,
-            nombre TEXT NOT NULL,
-            fecha TEXT NOT NULL,
-            calificacion REAL NOT NULL,
-            tipo TEXT NOT NULL
-        )""")
-
-
-def already_submitted(ip):
-    init_database()
-    with sqlite3.connect(DB_FILE) as db:
-        return db.execute("SELECT 1 FROM envios WHERE ip = ?", (ip,)).fetchone() is not None
-
-# Examen adaptado a opción múltiple. Cada reactivo vale 1 punto.
-QUESTIONS = [
-    ("¿Qué es Scratch?", [
-        "Un programa para navegar por Internet.",
-        "Una plataforma que permite crear proyectos y animaciones mediante bloques de programación.",
-        "Un sistema operativo.",
-        "Un programa para escribir documentos."
-    ], 1),
-    ("¿Qué son los bloques de programación en Scratch?", [
-        "Imágenes que se utilizan como fondo.",
-        "Fotografías que se agregan a los proyectos.",
-        "Instrucciones que indican a los personajes qué acciones realizar.",
-        "Archivos que se utilizan para conectarse a Internet."
-    ], 2),
-    ("¿Qué es un sprite en Scratch?", [
-        "Un personaje u objeto que podemos programar.",
-        "Una conexión de Internet.",
-        "Una herramienta para guardar documentos.",
-        "Un tipo de computadora."
-    ], 0),
-    ("¿Para qué sirve el escenario en Scratch?", [
-        "Para escribir contraseñas.",
-        "Para conectar la computadora a Internet.",
-        "Para almacenar programas externos.",
-        "Para mostrar el espacio donde aparecen los personajes y ocurren las acciones."
-    ], 3),
-    ("¿Qué es Internet?", [
-        "Un programa para dibujar.",
-        "Una red mundial que conecta dispositivos y permite compartir información.",
-        "Un tipo de memoria USB.",
-        "Un dispositivo para imprimir."
-    ], 1),
-    ("¿Cuál de las siguientes actividades podemos realizar utilizando Internet?", [
-        "Consultar información y comunicarnos con otras personas.",
-        "Aumentar físicamente el tamaño de la pantalla.",
-        "Reparar automáticamente una computadora.",
-        "Cambiar el procesador de un equipo."
-    ], 0),
-    ("¿Qué programa utilizamos para visitar páginas web?", [
-        "Calculadora.",
-        "Paint.",
-        "Navegador web.",
-        "Bloc de notas."
-    ], 2),
-    ("¿Qué es un servidor?", [
-        "Un personaje de un videojuego.",
-        "Un dispositivo que únicamente sirve para imprimir.",
-        "Un programa para editar fotografías.",
-        "Un equipo o sistema que proporciona información y servicios a otros dispositivos."
-    ], 3),
-    ("¿Qué sucede cuando visitamos una página web?", [
-        "El navegador solicita información a un servidor para mostrar el contenido de la página.",
-        "La computadora crea automáticamente un videojuego.",
-        "El servidor apaga el navegador.",
-        "La página se imprime automáticamente."
-    ], 0),
-    ("¿Cuál es un ejemplo de un servicio que utiliza servidores para funcionar?", [
-        "Un lápiz.",
-        "YouTube.",
-        "Una libreta.",
-        "Una regla."
-    ], 1),
-    ("En Scratch podemos crear animaciones y programar personajes utilizando bloques.", [
-        "Verdadero", "Falso"
-    ], 0),
-    ("Los bloques de Scratch solamente sirven para decorar el escenario.", [
-        "Verdadero", "Falso"
-    ], 1),
-    ("Internet permite compartir información y comunicarnos con personas de diferentes lugares.", [
-        "Verdadero", "Falso"
-    ], 0),
-    ("Un servidor proporciona información o servicios a otros dispositivos conectados.", [
-        "Verdadero", "Falso"
-    ], 0),
-    ("Para utilizar Internet siempre es necesario tener una computadora de escritorio.", [
-        "Verdadero", "Falso"
-    ], 1),
-    ("¿Qué es Scratch?", [
-        "Un navegador para visitar páginas web.",
-        "Una plataforma para crear proyectos mediante bloques de programación.",
-        "Un equipo que proporciona servicios.",
-        "Una red mundial de dispositivos."
-    ], 1),
-    ("¿Qué es un sprite?", [
-        "Una página de Internet.",
-        "Un programa para escribir textos.",
-        "Un personaje u objeto que podemos programar.",
-        "Una conexión entre servidores."
-    ], 2),
-    ("¿Qué es Internet?", [
-        "Un programa que permite visitar páginas.",
-        "Un personaje que aparece en Scratch.",
-        "Un equipo que almacena páginas web.",
-        "Una red mundial que conecta dispositivos para compartir información."
-    ], 3),
-    ("¿Qué es un navegador web?", [
-        "Un programa que permite visitar páginas de Internet.",
-        "Un personaje u objeto programable.",
-        "Una plataforma para crear proyectos con bloques.",
-        "Un equipo que proporciona información."
-    ], 0),
-    ("¿Qué es un servidor?", [
-        "Una red mundial de computadoras.",
-        "Un equipo o sistema que proporciona información y servicios a otros dispositivos.",
-        "Un programa para dibujar.",
-        "Un personaje de Scratch."
-    ], 1),
-    ("¿Para qué sirve Scratch y qué tipo de proyectos podemos crear con él?", [
-        "Para navegar por Internet y enviar correos.",
-        "Para escribir documentos y hacer cálculos.",
-        "Para crear proyectos, juegos y animaciones mediante bloques de programación.",
-        "Para reparar computadoras."
-    ], 2),
-    ("¿Cuáles son dos actividades que puedes realizar utilizando Internet?", [
-        "Consultar información y comunicarte con otras personas.",
-        "Cambiar físicamente el tamaño de una pantalla y reparar un procesador.",
-        "Imprimir sin impresora y aumentar la memoria.",
-        "Crear electricidad y fabricar dispositivos."
-    ], 0),
-    ("¿Cuál es la diferencia entre Internet y un navegador web?", [
-        "Son exactamente lo mismo.",
-        "Internet es un programa y el navegador es una computadora.",
-        "Internet es una red mundial; el navegador es un programa para visitar páginas web.",
-        "El navegador conecta físicamente los cables de Internet."
-    ], 2),
-    ("¿Por qué se necesitan servidores para reproducir un video en YouTube?", [
-        "Porque los servidores proporcionan los datos del video para que el dispositivo pueda reproducirlo.",
-        "Porque los servidores aumentan el brillo de la pantalla.",
-        "Porque los servidores convierten el video en un documento de texto.",
-        "Porque los servidores sustituyen los audífonos."
-    ], 0),
-    ("¿Qué podría suceder si los servidores de una página web dejaran de funcionar?", [
-        "La computadora se convertiría en una impresora.",
-        "La página podría dejar de cargar o no estar disponible.",
-        "Internet desaparecería de todos los dispositivos.",
-        "El navegador se transformaría en un videojuego."
-    ], 1),
-]
-
 LETTERS = ["A", "B", "C", "D"]
 
-def ensure_workbook():
-    if EXCEL_FILE.exists():
+def db():
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    with db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        con.execute("""CREATE TABLE IF NOT EXISTS exams (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL, description TEXT DEFAULT '', questions TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
+            ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
+            submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
+            total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
+            UNIQUE(exam_id, ip), FOREIGN KEY(exam_id) REFERENCES exams(id))""")
+
+def get_setting(key):
+    with db() as con:
+        row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+def teacher_required():
+    return session.get("teacher") is True
+
+def ip_address():
+    return request.remote_addr or "desconocida"
+
+def ensure_results():
+    headers = ["Fecha y hora", "Examen", "Nombre del alumno", "Grado", "Grupo",
+               "Aciertos", "Total", "Calificación", "Dirección IP", "Tipo de envío", "Respuestas"]
+    if not EXCEL_FILE.exists():
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Resultados"
+        ws.append(headers)
+        style_sheet(ws)
+        wb.save(EXCEL_FILE)
         return
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Respuestas"
-    headers = ["Fecha y hora", "Nombre del alumno", "Grado", "Grupo"] + [
-        f"P{i+1}" for i in range(len(QUESTIONS))
-    ] + ["Aciertos", "Total", "Calificación"]
-    ws.append(headers)
-    style_sheet(ws)
-    wb.save(EXCEL_FILE)
-
-def style_sheet(ws):
-    ws.freeze_panes = "E2"
-    ws.auto_filter.ref = ws.dimensions
-    for cell in ws[1]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="243B64")
-        cell.alignment = Alignment(horizontal="center", vertical="center")
-    ws.row_dimensions[1].height = 30
-    widths = {1: 21, 2: 28, 3: 12, 4: 10}
-    for col, width in widths.items():
-        ws.column_dimensions[get_column_letter(col)].width = width
-    for col in range(5, 5 + len(QUESTIONS)):
-        ws.column_dimensions[get_column_letter(col)].width = 9
-    for col in range(5 + len(QUESTIONS), 8 + len(QUESTIONS)):
-        ws.column_dimensions[get_column_letter(col)].width = 14
-
-@app.route("/", methods=["GET"])
-def index():
-    ip = client_ip()
-    if already_submitted(ip):
-        return render_template("result.html", error="Este equipo ya registró un examen. No es posible realizar un segundo envío desde la misma dirección IP."), 403
-    return render_template("exam.html", questions=QUESTIONS, letters=LETTERS)
-
-@app.route("/enviar", methods=["POST"])
-def submit():
-    ip = client_ip()
-    name = request.form.get("student_name", "").strip()
-    grade = request.form.get("grade", "").strip()
-    group = request.form.get("group", "").strip()
-    automatic = request.form.get("auto_submit", "") == "1"
-    if not name or not grade or not group:
-        return render_template("result.html", error="Completa tu nombre, grado y grupo."), 400
-
-    answers = []
-    correct = 0
-    for i, question in enumerate(QUESTIONS):
-        raw = request.form.get(f"q{i}")
-        if raw is None or raw == "":
-            if automatic:
-                answers.append("")
-                continue
-            return render_template("result.html", error=f"Falta responder la pregunta {i+1}. Regresa al examen y complétala."), 400
-        try:
-            selected = int(raw)
-        except (TypeError, ValueError):
-            return render_template("result.html", error="Se recibió una respuesta no válida."), 400
-        if selected < 0 or selected >= len(question[1]):
-            return render_template("result.html", error="Se recibió una respuesta no válida."), 400
-        answers.append(LETTERS[selected] if len(question[1]) == 4 else ("V" if selected == 0 else "F"))
-        if selected == question[2]:
-            correct += 1
-
-    total = len(QUESTIONS)
-    score = round(correct / total * 10, 2)
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    tipo = "Automático (salió de la página)" if automatic else "Manual"
-
-    # El bloqueo y la clave única por IP evitan dos registros simultáneos.
-    with excel_lock, sqlite3.connect(DB_FILE, timeout=30) as db:
-        db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM envios WHERE ip = ?", (ip,)).fetchone():
-            db.rollback()
-            return render_template("result.html", error="Este equipo ya registró un examen. No se aceptan segundos envíos desde la misma dirección IP."), 403
-        try:
-            ensure_workbook()
-            wb = load_workbook(EXCEL_FILE)
-            ws = wb["Respuestas"]
-            if ws.max_row == 1 and ws.max_column == 1 and ws["A1"].value is None:
-                ws.delete_rows(1)
-            # Agrega las columnas nuevas sin borrar los resultados anteriores.
-            if ws.cell(1, ws.max_column).value != "Dirección IP":
-                ws.cell(1, ws.max_column + 1, "Dirección IP")
-                ws.cell(1, ws.max_column + 2, "Tipo de envío")
-            row = [now, name, grade, group] + answers + [correct, total, score, ip, tipo]
-            ws.append(row)
-            for cell in ws[ws.max_row]:
-                cell.alignment = Alignment(vertical="center")
+    # Conserva hojas antiguas (por ejemplo, "Respuestas") y agrega la nueva hoja.
+    wb = load_workbook(EXCEL_FILE)
+    if "Resultados" not in wb.sheetnames:
+        ws = wb.create_sheet("Resultados")
+        ws.append(headers)
+        style_sheet(ws)
+        wb.save(EXCEL_FILE)
+    else:
+        ws = wb["Resultados"]
+        if ws.max_row == 1 and ws.max_column == 1 and ws["A1"].value is None:
+            ws.append(headers)
             style_sheet(ws)
             wb.save(EXCEL_FILE)
-            db.execute("INSERT INTO envios (ip, nombre, fecha, calificacion, tipo) VALUES (?, ?, ?, ?, ?)",
-                       (ip, name, now, score, tipo))
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
 
+def style_sheet(ws):
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="243B64")
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 30
+    for i, width in enumerate([21, 28, 28, 12, 10, 12, 10, 15, 18, 28, 55], 1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+
+def valid_questions(questions):
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("El examen debe incluir al menos una pregunta.")
+    clean = []
+    for n, q in enumerate(questions, 1):
+        text = str(q.get("question", "")).strip()
+        opts = q.get("options", [])
+        correct = str(q.get("correct", "")).strip().upper()
+        kind = str(q.get("type", "multiple")).lower()
+        if not text:
+            raise ValueError(f"La pregunta {n} no tiene enunciado.")
+        if kind == "true_false":
+            opts = ["Verdadero", "Falso"]
+            if correct not in ("V", "F"):
+                raise ValueError(f"La respuesta correcta de la pregunta {n} debe ser V o F.")
+        else:
+            kind = "multiple"
+            if not isinstance(opts, list) or len(opts) not in (2, 3, 4) or any(not str(x).strip() for x in opts):
+                raise ValueError(f"La pregunta {n} debe tener entre 2 y 4 opciones completas.")
+            if correct not in LETTERS[:len(opts)]:
+                raise ValueError(f"La respuesta correcta de la pregunta {n} debe ser una letra válida (A-D).")
+        clean.append({"question": text, "type": kind, "options": [str(x).strip() for x in opts], "correct": correct})
+    return clean
+
+def parse_xlsx(file):
+    wb = load_workbook(file, data_only=True, read_only=True)
+    ws = wb.active
+    headers = {str(c.value).strip().lower(): i for i, c in enumerate(ws[1]) if c.value is not None}
+    required = ["pregunta", "tipo", "correcta"]
+    if any(h not in headers for h in required):
+        raise ValueError("Faltan encabezados obligatorios: Pregunta, Tipo y Correcta. Descarga la plantilla.")
+    questions = []
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row or not row[headers["pregunta"]]:
+            continue
+        def cell(key):
+            return row[headers[key]] if key in headers and headers[key] < len(row) else None
+        kind = str(cell("tipo") or "opcion_multiple").strip().lower().replace(" ", "_")
+        if kind in ("verdadero/falso", "verdadero-falso", "verdadero_falso", "vf", "true_false", "true/false"):
+            kind = "true_false"
+            correct = str(cell("correcta") or "").strip().upper()
+            correct = {"VERDADERO":"V", "FALSO":"F"}.get(correct, correct)
+            options = ["Verdadero", "Falso"]
+        else:
+            kind = "multiple"
+            options = [str(cell(f"opcion {letter.lower()}") or "").strip() for letter in LETTERS]
+            options = [x for x in options if x]
+            correct = str(cell("correcta") or "").strip().upper()
+        questions.append({"question": str(cell("pregunta")).strip(), "type": kind,
+                          "options": options, "correct": correct})
+    wb.close()
+    return valid_questions(questions)
+
+def make_slug(title):
+    base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:35] or "examen"
+    return f"{base}-{secrets.token_hex(3)}"
+
+@app.route("/", methods=["GET"])
+def home():
+    if teacher_required():
+        return redirect(url_for("dashboard"))
+    return render_template("home.html", setup=not bool(get_setting("password_hash")))
+
+@app.route("/configurar-maestro", methods=["GET", "POST"])
+def setup_teacher():
+    if get_setting("password_hash"):
+        return redirect(url_for("teacher_login"))
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        if len(password) < 8:
+            flash("La contraseña debe tener al menos 8 caracteres.", "error")
+        else:
+            with db() as con:
+                con.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('password_hash',?)",
+                            (generate_password_hash(password),))
+            session["teacher"] = True
+            return redirect(url_for("dashboard"))
+    return render_template("setup.html")
+
+@app.route("/maestro/login", methods=["GET", "POST"])
+def teacher_login():
+    if request.method == "POST":
+        stored = get_setting("password_hash")
+        if stored and check_password_hash(stored, request.form.get("password", "")):
+            session["teacher"] = True
+            return redirect(url_for("dashboard"))
+        flash("Contraseña incorrecta.", "error")
+    return render_template("login.html")
+
+@app.route("/maestro/salir")
+def teacher_logout():
+    session.clear()
+    return redirect(url_for("home"))
+
+@app.route("/maestro")
+def dashboard():
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    with db() as con:
+        exams = con.execute("""SELECT e.*, COUNT(a.id) AS submissions FROM exams e
+                            LEFT JOIN attempts a ON a.exam_id=e.id GROUP BY e.id
+                            ORDER BY e.created_at DESC""").fetchall()
+    return render_template("dashboard.html", exams=exams)
+
+@app.route("/maestro/examen/nuevo", methods=["GET", "POST"])
+def new_exam():
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    if request.method == "POST":
+        try:
+            title = request.form.get("title", "").strip()
+            if not title: raise ValueError("Escribe el nombre del examen.")
+            upload = request.files.get("file")
+            if not upload or not upload.filename.lower().endswith(".xlsx"):
+                raise ValueError("Selecciona un archivo Excel .xlsx.")
+            questions = parse_xlsx(upload)
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with db() as con:
+                con.execute("INSERT INTO exams(slug,title,description,questions,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                            (make_slug(title), title, request.form.get("description","").strip(),
+                             json.dumps(questions, ensure_ascii=False), now, now))
+            flash(f"Examen creado con {len(questions)} preguntas.", "success")
+            return redirect(url_for("dashboard"))
+        except Exception as exc:
+            flash(str(exc), "error")
+    return render_template("upload.html")
+
+@app.route("/maestro/examen/<int:exam_id>/editar", methods=["GET", "POST"])
+def edit_exam(exam_id):
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    with db() as con:
+        exam = con.execute("SELECT * FROM exams WHERE id=?", (exam_id,)).fetchone()
+    if not exam: return "Examen no encontrado", 404
+    if request.method == "POST":
+        try:
+            title = request.form.get("title", "").strip()
+            questions = valid_questions(json.loads(request.form.get("questions_json", "[]")))
+            if not title: raise ValueError("Escribe el nombre del examen.")
+            with db() as con:
+                con.execute("UPDATE exams SET title=?, description=?, questions=?, updated_at=? WHERE id=?",
+                            (title, request.form.get("description","").strip(),
+                             json.dumps(questions, ensure_ascii=False), datetime.now().strftime("%Y-%m-%d %H:%M:%S"), exam_id))
+            flash("Cambios guardados. Los nuevos intentos utilizarán la versión actualizada.", "success")
+            return redirect(url_for("dashboard"))
+        except Exception as exc:
+            flash(str(exc), "error")
+    return render_template("edit.html", exam=exam, questions_json=json.dumps(json.loads(exam["questions"]), ensure_ascii=False, indent=2))
+
+@app.route("/maestro/examen/<int:exam_id>/estado", methods=["POST"])
+def toggle_exam(exam_id):
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    with db() as con:
+        con.execute("UPDATE exams SET active=CASE active WHEN 1 THEN 0 ELSE 1 END WHERE id=?", (exam_id,))
+    return redirect(url_for("dashboard"))
+
+@app.route("/maestro/plantilla")
+def template_xlsx():
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Preguntas"
+    ws.append(["Pregunta", "Tipo", "Opcion A", "Opcion B", "Opcion C", "Opcion D", "Correcta"])
+    ws.append(["¿Qué es el CPU?", "opcion_multiple", "Procesador", "Monitor", "Teclado", "Impresora", "A"])
+    ws.append(["¿Internet es una red mundial?", "verdadero_falso", "Verdadero", "Falso", "", "", "V"])
+    style_sheet(ws)
+    stream = io.BytesIO()
+    wb.save(stream); stream.seek(0)
+    return send_file(stream, as_attachment=True, download_name="plantilla_examenes.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+@app.route("/examen/<slug>", methods=["GET"])
+def take_exam(slug):
+    with db() as con:
+        exam = con.execute("SELECT * FROM exams WHERE slug=?", (slug,)).fetchone()
+        attempt = con.execute("SELECT 1 FROM attempts WHERE exam_id=? AND ip=?", (exam["id"], ip_address())).fetchone() if exam else None
+    if not exam: return render_template("result.html", error="El enlace del examen no existe."), 404
+    if not exam["active"]: return render_template("result.html", error="Este examen está cerrado por el maestro."), 403
+    if attempt: return render_template("result.html", error="Este equipo ya registró este examen. No se permite un segundo envío."), 403
+    return render_template("exam.html", exam=exam, questions=json.loads(exam["questions"]))
+
+@app.route("/examen/<slug>/enviar", methods=["POST"])
+def submit_exam(slug):
+    with db() as con:
+        exam = con.execute("SELECT * FROM exams WHERE slug=?", (slug,)).fetchone()
+    if not exam: return "Examen no encontrado", 404
+    if not exam["active"]: return render_template("result.html", error="Este examen está cerrado."), 403
+    questions = json.loads(exam["questions"])
+    automatic = request.form.get("auto_submit") == "1"
+    name = request.form.get("student_name","").strip()
+    grade = request.form.get("grade","").strip()
+    group = request.form.get("group","").strip()
+    # El envío automático por cambio de pestaña también debe quedar registrado
+    # aunque el alumno todavía no haya completado sus datos personales.
+    if automatic:
+        name = name or "No proporcionado (envío automático)"
+        grade = grade or "No proporcionado"
+        group = group or "No proporcionado"
+    elif not name or not grade or not group:
+        return render_template("result.html", error="Completa tu nombre, grado y grupo."), 400
+    selected, correct, answers = [], 0, []
+    for i, q in enumerate(questions):
+        raw = request.form.get(f"q{i}")
+        if raw is None:
+            if automatic: selected.append(None); answers.append("Sin responder"); continue
+            return render_template("result.html", error=f"Falta responder la pregunta {i+1}."), 400
+        try: value = int(raw)
+        except ValueError: return render_template("result.html", error="Respuesta no válida."), 400
+        if value < 0 or value >= len(q["options"]): return render_template("result.html", error="Respuesta no válida."), 400
+        selected.append(value)
+        letter = ("V" if value == 0 else "F") if q["type"] == "true_false" else LETTERS[value]
+        answers.append(letter)
+        if letter == q["correct"]: correct += 1
+    total = len(questions); score = round(correct / total * 10, 2)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    kind = "Automático" if automatic else "Manual"
+    ip = ip_address()
+    with excel_lock, db() as con:
+        try:
+            con.execute("INSERT INTO attempts(exam_id,ip,name,grade,group_name,submitted_at,score,correct,total,kind,answers) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (exam["id"],ip,name,grade,group,now,score,correct,total,kind,json.dumps(answers,ensure_ascii=False)))
+        except sqlite3.IntegrityError:
+            return render_template("result.html", error="Este equipo ya registró este examen. No se aceptan segundos envíos."), 403
+        ensure_results()
+        wb = load_workbook(EXCEL_FILE); ws = wb["Resultados"]
+        ws.append([now, exam["title"], name, grade, group, correct, total, score, ip, kind, ", ".join(answers)])
+        style_sheet(ws); wb.save(EXCEL_FILE)
     return render_template("result.html", score=score, correct=correct, total=total)
 
-@app.route("/descargar")
-def download():
-    from flask import send_file
-    ensure_workbook()
+@app.route("/maestro/resultados")
+def download_results():
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    ensure_results()
     return send_file(EXCEL_FILE, as_attachment=True, download_name="resultados_examen.xlsx")
 
+@app.route("/descargar")
+def old_download():
+    return redirect(url_for("teacher_login"))
+
+@app.errorhandler(413)
+def too_large(_):
+    return "El archivo supera el límite de 4 MB.", 413
+
 if __name__ == "__main__":
-    init_database()
-    ensure_workbook()
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False, threaded=True)
+    init_db()
+    ensure_results()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)), debug=False, threaded=True)
