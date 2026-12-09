@@ -121,8 +121,8 @@ def parse_xlsx(file):
             continue
         def cell(key):
             return row[headers[key]] if key in headers and headers[key] < len(row) else None
-        kind = str(cell("tipo") or "opcion_multiple").strip().lower()
-        if kind in ("verdadero/falso", "verdadero-falso", "vf", "true_false"):
+        kind = str(cell("tipo") or "opcion_multiple").strip().lower().replace(" ", "_")
+        if kind in ("verdadero/falso", "verdadero-falso", "verdadero_falso", "vf", "true_false", "true/false"):
             kind = "true_false"
             correct = str(cell("correcta") or "").strip().upper()
             correct = {"VERDADERO":"V", "FALSO":"F"}.get(correct, correct)
