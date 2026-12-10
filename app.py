@@ -43,19 +43,15 @@ def init_db():
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='attempts'"
         ).fetchone()["sql"] or ""
         if "UNIQUE(" in table_sql.replace(" ", "").upper():
+            # Si una ejecución anterior quedó interrumpida, elimina la tabla temporal incompleta.
+            # Los datos originales permanecen en attempts y se vuelven a copiar desde allí.
+            con.execute("DROP TABLE IF EXISTS attempts_new")
             con.execute("""CREATE TABLE attempts_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
                 ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
                 submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
                 total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
                 FOREIGN KEY(exam_id) REFERENCES exams(id))""")
-            con.execute("""INSERT INTO attempts_new
-                (id, exam_id, ip, name, grade, group_name, submitted_at, score,
-                 correct, total, kind, answers)
-                SELECT id, exam_id, ip, name, grade, group_name, submitted_at,
-                       score, correct, total, kind, answers FROM attempts""")
-            con.execute("DROP TABLE attempts")
-            con.execute("ALTER TABLE attempts_new RENAME TO attempts")
             con.execute("""INSERT INTO attempts_new
                 (id, exam_id, ip, name, grade, group_name, submitted_at, score,
                  correct, total, kind, answers)
