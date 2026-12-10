@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, send_file
+from flask import Flask, render_template, request, redirect, url_for, session, flash, send_file, jsonify
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -261,6 +261,22 @@ def take_exam(slug):
     if not exam["active"]: return render_template("result.html", error="Este examen está cerrado por el maestro."), 403
     if attempt: return render_template("result.html", error="Este equipo ya registró este examen. No se permite un segundo envío."), 403
     return render_template("exam.html", exam=exam, questions=json.loads(exam["questions"]))
+
+@app.route("/examen/<slug>/estado-envio", methods=["GET"])
+def exam_submission_status(slug):
+    """Permite al navegador confirmar si el envío automático llegó al servidor."""
+    with db() as con:
+        exam = con.execute("SELECT id FROM exams WHERE slug=?", (slug,)).fetchone()
+        if not exam:
+            return jsonify({"error": "Examen no encontrado"}), 404
+        attempt = con.execute(
+            "SELECT 1 FROM attempts WHERE exam_id=? AND ip=?",
+            (exam["id"], ip_address())
+        ).fetchone()
+    response = jsonify({"submitted": bool(attempt)})
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 @app.route("/examen/<slug>/enviar", methods=["POST"])
 def submit_exam(slug):
