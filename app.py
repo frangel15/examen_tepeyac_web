@@ -42,7 +42,7 @@ def init_db():
         table_sql = con.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='attempts'"
         ).fetchone()["sql"]
-        if "UNIQUE(exam_id, ip)" in table_sql.replace(" ", ""):
+        if "UNIQUE(EXAM_ID,IP)" in table_sql.replace(" ", "").upper():
             con.execute("""CREATE TABLE attempts_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
                 ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
