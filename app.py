@@ -35,7 +35,28 @@ def init_db():
             ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
             submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
             total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
-            UNIQUE(exam_id, ip), FOREIGN KEY(exam_id) REFERENCES exams(id))""")
+            UNIQUE(exam_id, ip, grade, group_name),
+            FOREIGN KEY(exam_id) REFERENCES exams(id))""")
+        # Migración segura: permite reutilizar una computadora en otro grupo,
+        # conservando todos los intentos históricos.
+        table_sql = con.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='attempts'"
+        ).fetchone()["sql"]
+        if "UNIQUE(exam_id, ip)" in table_sql.replace(" ", ""):
+            con.execute("""CREATE TABLE attempts_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
+                ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
+                submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
+                total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
+                UNIQUE(exam_id, ip, grade, group_name),
+                FOREIGN KEY(exam_id) REFERENCES exams(id))""")
+            con.execute("""INSERT INTO attempts_new
+                (id, exam_id, ip, name, grade, group_name, submitted_at, score,
+                 correct, total, kind, answers)
+                SELECT id, exam_id, ip, name, grade, group_name, submitted_at,
+                       score, correct, total, kind, answers FROM attempts""")
+            con.execute("DROP TABLE attempts")
+            con.execute("ALTER TABLE attempts_new RENAME TO attempts")
 
 def get_setting(key):
     with db() as con:
@@ -256,10 +277,10 @@ def template_xlsx():
 def take_exam(slug):
     with db() as con:
         exam = con.execute("SELECT * FROM exams WHERE slug=?", (slug,)).fetchone()
-        attempt = con.execute("SELECT 1 FROM attempts WHERE exam_id=? AND ip=?", (exam["id"], ip_address())).fetchone() if exam else None
+        # La validación del grupo se realiza al enviar, cuando ya se conocen grado y grupo.
+        attempt = None
     if not exam: return render_template("result.html", error="El enlace del examen no existe."), 404
     if not exam["active"]: return render_template("result.html", error="Este examen está cerrado por el maestro."), 403
-    if attempt: return render_template("result.html", error="Este equipo ya registró este examen. No se permite un segundo envío."), 403
     return render_template("exam.html", exam=exam, questions=json.loads(exam["questions"]))
 
 @app.route("/examen/<slug>/estado-envio", methods=["GET"])
@@ -270,8 +291,10 @@ def exam_submission_status(slug):
         if not exam:
             return jsonify({"error": "Examen no encontrado"}), 404
         attempt = con.execute(
-            "SELECT 1 FROM attempts WHERE exam_id=? AND ip=?",
-            (exam["id"], ip_address())
+            "SELECT 1 FROM attempts WHERE exam_id=? AND ip=? AND grade=? AND group_name=?",
+            (exam["id"], ip_address(),
+             request.args.get("grade", "").strip() or "No proporcionado",
+             request.args.get("group", "").strip() or "No proporcionado")
         ).fetchone()
     response = jsonify({"submitted": bool(attempt)})
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -319,7 +342,7 @@ def submit_exam(slug):
             con.execute("INSERT INTO attempts(exam_id,ip,name,grade,group_name,submitted_at,score,correct,total,kind,answers) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (exam["id"],ip,name,grade,group,now,score,correct,total,kind,json.dumps(answers,ensure_ascii=False)))
         except sqlite3.IntegrityError:
-            return render_template("result.html", error="Este equipo ya registró este examen. No se aceptan segundos envíos."), 403
+            return render_template("result.html", error="Este equipo ya registró este examen para este grado y grupo. No se aceptan segundos envíos."), 403
         ensure_results()
         wb = load_workbook(EXCEL_FILE); ws = wb["Resultados"]
         ws.append([now, exam["title"], name, grade, group, correct, total, score, ip, kind, ", ".join(answers)])
