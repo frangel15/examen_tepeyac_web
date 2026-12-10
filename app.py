@@ -316,7 +316,10 @@ def exam_locked(slug):
         exam = con.execute("SELECT id FROM exams WHERE slug=?", (slug,)).fetchone()
     if not exam:
         return render_template("result.html", error="El enlace del examen no existe."), 404
-    return render_template("result.html", locked=True, remaining_seconds=ip_lock_remaining()), 200
+    remaining = ip_lock_remaining()
+    if remaining <= 0:
+        return redirect(url_for("take_exam", slug=slug))
+    return render_template("result.html", locked=True, remaining_seconds=remaining), 200
 
 @app.route("/examen/<slug>/enviar", methods=["POST"])
 def submit_exam(slug):
