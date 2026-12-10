@@ -35,21 +35,27 @@ def init_db():
             ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
             submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
             total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
-            UNIQUE(exam_id, ip, grade, group_name),
             FOREIGN KEY(exam_id) REFERENCES exams(id))""")
-        # Migración segura: permite reutilizar una computadora en otro grupo,
-        # conservando todos los intentos históricos.
+        con.execute("""CREATE TABLE IF NOT EXISTS ip_locks (
+            ip TEXT PRIMARY KEY, blocked_until REAL NOT NULL, submitted_at TEXT NOT NULL)""")
+        # Elimina restricciones antiguas por examen/grupo sin borrar intentos.
         table_sql = con.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='attempts'"
-        ).fetchone()["sql"]
-        if "UNIQUE(EXAM_ID,IP)" in table_sql.replace(" ", "").upper():
+        ).fetchone()["sql"] or ""
+        if "UNIQUE(" in table_sql.replace(" ", "").upper():
             con.execute("""CREATE TABLE attempts_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, exam_id INTEGER NOT NULL,
                 ip TEXT NOT NULL, name TEXT NOT NULL, grade TEXT, group_name TEXT,
                 submitted_at TEXT NOT NULL, score REAL NOT NULL, correct INTEGER NOT NULL,
                 total INTEGER NOT NULL, kind TEXT NOT NULL, answers TEXT NOT NULL,
-                UNIQUE(exam_id, ip, grade, group_name),
                 FOREIGN KEY(exam_id) REFERENCES exams(id))""")
+            con.execute("""INSERT INTO attempts_new
+                (id, exam_id, ip, name, grade, group_name, submitted_at, score,
+                 correct, total, kind, answers)
+                SELECT id, exam_id, ip, name, grade, group_name, submitted_at,
+                       score, correct, total, kind, answers FROM attempts""")
+            con.execute("DROP TABLE attempts")
+            con.execute("ALTER TABLE attempts_new RENAME TO attempts")
             con.execute("""INSERT INTO attempts_new
                 (id, exam_id, ip, name, grade, group_name, submitted_at, score,
                  correct, total, kind, answers)
@@ -68,6 +74,13 @@ def teacher_required():
 
 def ip_address():
     return request.remote_addr or "desconocida"
+
+def ip_lock_remaining(ip=None):
+    with db() as con:
+        row = con.execute("SELECT blocked_until FROM ip_locks WHERE ip=?", (ip or ip_address(),)).fetchone()
+    if not row:
+        return 0
+    return max(0, int(row["blocked_until"] - datetime.now().timestamp()))
 
 def ensure_results():
     headers = ["Fecha y hora", "Examen", "Nombre del alumno", "Grado", "Grupo",
@@ -281,25 +294,29 @@ def take_exam(slug):
         attempt = None
     if not exam: return render_template("result.html", error="El enlace del examen no existe."), 404
     if not exam["active"]: return render_template("result.html", error="Este examen está cerrado por el maestro."), 403
+    remaining = ip_lock_remaining()
+    if remaining:
+        return render_template("result.html", locked=True, remaining_seconds=remaining), 429
     return render_template("exam.html", exam=exam, questions=json.loads(exam["questions"]))
 
 @app.route("/examen/<slug>/estado-envio", methods=["GET"])
 def exam_submission_status(slug):
-    """Permite al navegador confirmar si el envío automático llegó al servidor."""
     with db() as con:
         exam = con.execute("SELECT id FROM exams WHERE slug=?", (slug,)).fetchone()
-        if not exam:
-            return jsonify({"error": "Examen no encontrado"}), 404
-        attempt = con.execute(
-            "SELECT 1 FROM attempts WHERE exam_id=? AND ip=? AND grade=? AND group_name=?",
-            (exam["id"], ip_address(),
-             request.args.get("grade", "").strip() or "No proporcionado",
-             request.args.get("group", "").strip() or "No proporcionado")
-        ).fetchone()
-    response = jsonify({"submitted": bool(attempt)})
+    if not exam:
+        return jsonify({"error": "Examen no encontrado"}), 404
+    remaining = ip_lock_remaining()
+    response = jsonify({"submitted": remaining > 0, "remaining_seconds": remaining})
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
     return response
+
+@app.route("/examen/<slug>/bloqueado", methods=["GET"])
+def exam_locked(slug):
+    with db() as con:
+        exam = con.execute("SELECT id FROM exams WHERE slug=?", (slug,)).fetchone()
+    if not exam:
+        return render_template("result.html", error="El enlace del examen no existe."), 404
+    return render_template("result.html", locked=True, remaining_seconds=ip_lock_remaining()), 200
 
 @app.route("/examen/<slug>/enviar", methods=["POST"])
 def submit_exam(slug):
@@ -334,20 +351,27 @@ def submit_exam(slug):
         answers.append(letter)
         if letter == q["correct"]: correct += 1
     total = len(questions); score = round(correct / total * 10, 2)
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_dt = datetime.now()
+    now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
     kind = "Automático" if automatic else "Manual"
     ip = ip_address()
+    blocked_until = now_dt.timestamp() + 1800
     with excel_lock, db() as con:
-        try:
-            con.execute("INSERT INTO attempts(exam_id,ip,name,grade,group_name,submitted_at,score,correct,total,kind,answers) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (exam["id"],ip,name,grade,group,now,score,correct,total,kind,json.dumps(answers,ensure_ascii=False)))
-        except sqlite3.IntegrityError:
-            return render_template("result.html", error="Este equipo ya registró este examen para este grado y grupo. No se aceptan segundos envíos."), 403
+        lock = con.execute("SELECT blocked_until FROM ip_locks WHERE ip=?", (ip,)).fetchone()
+        if lock and lock["blocked_until"] > now_dt.timestamp():
+            return render_template("result.html", locked=True,
+                remaining_seconds=int(lock["blocked_until"] - now_dt.timestamp())), 429
+        con.execute("""INSERT INTO ip_locks(ip,blocked_until,submitted_at) VALUES(?,?,?)
+                    ON CONFLICT(ip) DO UPDATE SET blocked_until=excluded.blocked_until,
+                    submitted_at=excluded.submitted_at""", (ip, blocked_until, now))
+        con.execute("INSERT INTO attempts(exam_id,ip,name,grade,group_name,submitted_at,score,correct,total,kind,answers) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (exam["id"],ip,name,grade,group,now,score,correct,total,kind,json.dumps(answers,ensure_ascii=False)))
         ensure_results()
         wb = load_workbook(EXCEL_FILE); ws = wb["Resultados"]
         ws.append([now, exam["title"], name, grade, group, correct, total, score, ip, kind, ", ".join(answers)])
         style_sheet(ws); wb.save(EXCEL_FILE)
-    return render_template("result.html", score=score, correct=correct, total=total)
+    return render_template("result.html", score=score, correct=correct, total=total,
+                           locked=True, remaining_seconds=1800)
 
 @app.route("/maestro/resultados")
 def download_results():
