@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+control_envios.sqlite3
+control_envios.sqlite3-journal
+control_envios.sqlite3-wal
+control_envios.sqlite3-shm
