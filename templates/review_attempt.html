@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="bar">
+  <div><h1>Revisión del examen</h1><p class="muted">{{ attempt.exam_title }}</p></div>
+  <a href="{{ url_for('exam_grades',exam_id=attempt.exam_id) }}">Volver a calificaciones</a>
+</div>
+<section class="panel">
+  <h2>{{ attempt.name }}</h2>
+  <p><strong>Calificación:</strong> {{ "%.2f"|format(attempt.score) }} / 10</p>
+  <p><strong>Resultado:</strong> {{ attempt.correct }} de {{ attempt.total }} respuestas correctas</p>
+  <p><strong>Grado y grupo:</strong> {{ attempt.grade or 'No proporcionado' }} {{ attempt.group_name or '' }}</p>
+  <p><strong>Fecha:</strong> {{ attempt.submitted_at }} · <strong>Envío:</strong> {{ attempt.kind }}</p>
+</section>
+{% for item in review %}
+<section class="panel" style="margin-top:16px">
+  <h3>{{ item.number }}. {{ item.question }}</h3>
+  <p><strong>Respuesta del alumno:</strong> {{ item.selected }}</p>
+  <p><strong>Respuesta correcta:</strong> {{ item.correct }}</p>
+  {% if item.is_correct %}
+    <span class="pill on">Correcta</span>
+  {% else %}
+    <span class="pill off">Incorrecta o sin responder</span>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}
