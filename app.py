@@ -217,6 +217,46 @@ def dashboard():
                             ORDER BY e.created_at DESC""").fetchall()
     return render_template("dashboard.html", exams=exams)
 
+@app.route("/maestro/examen/<int:exam_id>/calificaciones")
+def exam_grades(exam_id):
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    with db() as con:
+        exam = con.execute("SELECT * FROM exams WHERE id=?", (exam_id,)).fetchone()
+        if not exam: return "Examen no encontrado", 404
+        attempts = con.execute("""SELECT id, name, grade, group_name, submitted_at, score, correct, total, kind
+                                  FROM attempts WHERE exam_id=?
+                                  ORDER BY name COLLATE NOCASE ASC, id ASC""", (exam_id,)).fetchall()
+    return render_template("grades.html", exam=exam, attempts=attempts)
+
+@app.route("/maestro/intento/<int:attempt_id>")
+def review_attempt(attempt_id):
+    if not teacher_required(): return redirect(url_for("teacher_login"))
+    with db() as con:
+        attempt = con.execute("""SELECT a.*, e.title AS exam_title, e.questions
+                                 FROM attempts a JOIN exams e ON e.id=a.exam_id
+                                 WHERE a.id=?""", (attempt_id,)).fetchone()
+    if not attempt: return "Intento no encontrado", 404
+    questions = json.loads(attempt["questions"])
+    answers = json.loads(attempt["answers"])
+    review = []
+    for index, question in enumerate(questions):
+        selected = answers[index] if index < len(answers) else "Sin responder"
+        if question["type"] == "true_false":
+            correct_text = "Verdadero" if question["correct"] == "V" else "Falso"
+            selected_text = ("Verdadero" if selected == "V" else "Falso") if selected in ("V", "F") else "Sin responder"
+        else:
+            correct_index = LETTERS.index(question["correct"])
+            correct_text = "{}. {}".format(question["correct"], question["options"][correct_index])
+            if selected in LETTERS[:len(question["options"])] :
+                selected_index = LETTERS.index(selected)
+                selected_text = "{}. {}".format(selected, question["options"][selected_index])
+            else:
+                selected_text = "Sin responder"
+        review.append({"number": index + 1, "question": question["question"],
+                       "selected": selected_text, "correct": correct_text,
+                       "is_correct": selected == question["correct"]})
+    return render_template("review_attempt.html", attempt=attempt, review=review)
+
 @app.route("/maestro/examen/nuevo", methods=["GET", "POST"])
 def new_exam():
     if not teacher_required(): return redirect(url_for("teacher_login"))
