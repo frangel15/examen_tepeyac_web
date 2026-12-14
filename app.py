@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from datetime import datetime
 from threading import Lock
-import sqlite3, os, json, secrets, re, io
+import sqlite3, os, json, secrets, re, io, unicodedata
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
@@ -225,7 +225,11 @@ def exam_grades(exam_id):
         if not exam: return "Examen no encontrado", 404
         attempts = con.execute("""SELECT id, name, grade, group_name, submitted_at, score, correct, total, kind
                                   FROM attempts WHERE exam_id=?
-                                  ORDER BY name COLLATE NOCASE ASC, id ASC""", (exam_id,)).fetchall()
+                                  ORDER BY id ASC""", (exam_id,)).fetchall()
+    def alphabetical_key(attempt):
+        name = (attempt["name"] or "").casefold().replace("ñ", "n~")
+        return "".join(ch for ch in unicodedata.normalize("NFD", name) if unicodedata.category(ch) != "Mn")
+    attempts = sorted(attempts, key=alphabetical_key)
     return render_template("grades.html", exam=exam, attempts=attempts)
 
 @app.route("/maestro/intento/<int:attempt_id>")
