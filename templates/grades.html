@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="bar">
+  <div><h1>Calificaciones</h1><p class="muted">{{ exam.title }}</p></div>
+  <a href="{{ url_for('dashboard') }}">Volver al panel</a>
+</div>
+<section class="panel">
+  <h2>Resultados de alumnos</h2>
+  {% if attempts %}
+  <div style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse">
+      <thead><tr><th style="text-align:left;padding:12px;border-bottom:2px solid #d9dee8">Nombre del alumno</th><th style="text-align:left;padding:12px;border-bottom:2px solid #d9dee8">Calificación</th></tr></thead>
+      <tbody>
+      {% for attempt in attempts %}
+        <tr>
+          <td style="padding:12px;border-bottom:1px solid #e5e8ef"><a href="{{ url_for('review_attempt',attempt_id=attempt.id) }}"><strong>{{ attempt.name }}</strong></a></td>
+          <td style="padding:12px;border-bottom:1px solid #e5e8ef">{{ "%.2f"|format(attempt.score) }} / 10</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">Todavía no hay alumnos que hayan enviado este examen.</p>
+  {% endif %}
+</section>
+{% endblock %}
