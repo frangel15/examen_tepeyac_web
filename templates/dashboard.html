@@ -1,1 +1,72 @@
-{% extends "base.html" %}{% block content %}<div class="bar"><div><h1>Panel del maestro</h1><p class="muted">Administra tus evaluaciones y comparte sus enlaces.</p></div><a href="{{ url_for('teacher_logout') }}">Cerrar sesión</a></div><div class="actions"><a class="button" href="{{ url_for('new_exam') }}">+ Crear examen desde Excel</a><a class="button secondary" href="{{ url_for('template_xlsx') }}">Descargar plantilla Excel</a><a class="button secondary" href="{{ url_for('download_results') }}">Descargar resultados</a></div><h2>Mis exámenes</h2>{% if exams %}<div class="exam-list">{% for exam in exams %}<article class="panel exam-card"><div class="bar"><div><h3>{{ exam.title }}</h3><span class="pill {{ 'on' if exam.active else 'off' }}">{{ 'Publicado' if exam.active else 'Cerrado' }}</span></div><strong>{{ exam.submissions }} envíos</strong></div><p>{{ exam.description or 'Sin descripción' }}</p><label>Enlace para compartir</label><div class="linkrow"><input readonly value="{{ request.host_url.rstrip('/') }}/examen/{{ exam.slug }}" id="link{{ exam.id }}"><button class="copy" type="button" onclick="navigator.clipboard.writeText(document.getElementById('link{{ exam.id }}').value)">Copiar</button></div><div class="actions"><a class="button secondary" href="{{ url_for('edit_exam',exam_id=exam.id) }}">Editar</a><a class="button secondary" href="{{ url_for('exam_grades',exam_id=exam.id) }}">Ver calificaciones y respuestas</a><form method="post" action="{{ url_for('toggle_exam',exam_id=exam.id) }}"><button class="button {{ 'danger' if exam.active else 'secondary' }}" type="submit">{{ 'Cerrar examen' if exam.active else 'Volver a publicar' }}</button></form></div><small class="muted">Creado: {{ exam.created_at }} · {{ exam.questions|length if false else '' }}</small></article>{% endfor %}</div>{% else %}<section class="panel center"><h3>Aún no tienes exámenes</h3><p>Descarga la plantilla, agrega tus preguntas y súbela para crear tu primer formulario.</p></section>{% endif %}{% endblock %}
+{% extends "base.html" %}
+{% block content %}
+{% set ns = namespace(active=0, closed=0, submissions=0) %}
+{% for exam in exams %}
+  {% if exam.active %}{% set ns.active = ns.active + 1 %}{% else %}{% set ns.closed = ns.closed + 1 %}{% endif %}
+  {% set ns.submissions = ns.submissions + exam.submissions %}
+{% endfor %}
+<div class="dashboard-shell">
+  <aside class="dash-sidebar">
+    <a class="dash-brand" href="{{ url_for('dashboard') }}"><span class="brand-mark">T</span><span>TEPEYAC<small>PLATAFORMA DE EXÁMENES</small></span></a>
+    <div class="side-caption">MENÚ PRINCIPAL</div>
+    <a class="side-link selected" href="{{ url_for('dashboard') }}"><span>▦</span> Panel principal</a>
+    <a class="side-link" href="{{ url_for('new_exam') }}"><span>＋</span> Crear examen</a>
+    <a class="side-link" href="{{ url_for('template_xlsx') }}"><span>▤</span> Plantilla de preguntas</a>
+    <a class="side-link" href="{{ url_for('download_results') }}"><span>↧</span> Descargar resultados</a>
+    <div class="side-bottom"><div class="side-caption">CUENTA</div><a class="side-link" href="{{ url_for('teacher_logout') }}"><span>⇥</span> Cerrar sesión</a></div>
+  </aside>
+  <section class="dash-main">
+    <header class="dash-topbar">
+      <div><div class="crumb">Inicio <span>/</span> Panel principal</div><h1>Administración de exámenes</h1><p>Consulta, organiza y administra tus evaluaciones.</p></div>
+      <div class="teacher-chip"><span class="teacher-avatar">M</span><span>Maestro<small>Instituto Tepeyac</small></span></div>
+    </header>
+    <div class="stats-grid">
+      <article class="stat-card stat-primary"><div class="stat-icon">▣</div><div class="stat-label">Exámenes registrados</div><strong>{{ exams|length }}</strong><small>Total en la plataforma</small></article>
+      <article class="stat-card"><div class="stat-icon blue">◉</div><div class="stat-label">Exámenes publicados</div><strong>{{ ns.active }}</strong><small>Disponibles para alumnos</small></article>
+      <article class="stat-card"><div class="stat-icon gray">◷</div><div class="stat-label">Exámenes cerrados</div><strong>{{ ns.closed }}</strong><small>No reciben respuestas</small></article>
+      <article class="stat-card"><div class="stat-icon green">✓</div><div class="stat-label">Respuestas recibidas</div><strong>{{ ns.submissions }}</strong><small>Envíos registrados</small></article>
+    </div>
+    <section class="exam-management">
+      <div class="management-heading"><div><h2>Gestión de exámenes</h2><p>Administra tus evaluaciones y revisa los resultados.</p></div><a class="dash-create" href="{{ url_for('new_exam') }}">＋ Crear examen nuevo</a></div>
+      <div class="table-tools"><div class="search-wrap"><span>⌕</span><input id="examSearch" type="search" placeholder="Buscar examen por nombre..." aria-label="Buscar examen"></div><div class="filter-wrap"><label for="examFilter">Estado:</label><select id="examFilter"><option value="all">Todos</option><option value="active">Publicados</option><option value="closed">Cerrados</option></select></div></div>
+      {% if exams %}
+      <div class="table-scroll"><table class="exam-table" id="examTable"><thead><tr><th>EXAMEN</th><th>RESPUESTAS</th><th>ESTADO</th><th>FECHA DE CREACIÓN</th><th class="align-right">ACCIONES</th></tr></thead><tbody>
+      {% for exam in exams %}
+      <tr data-title="{{ exam.title|lower }}" data-status="{{ 'active' if exam.active else 'closed' }}">
+        <td><div class="exam-name"><span class="exam-symbol">▤</span><span><strong>{{ exam.title }}</strong><small>{{ exam.description or 'Evaluación de Instituto Tepeyac' }}</small></span></div></td>
+        <td><span class="submission-count">{{ exam.submissions }}</span> <span class="muted">envíos</span></td>
+        <td><span class="status-tag {{ 'status-active' if exam.active else 'status-closed' }}"><i></i>{{ 'Publicado' if exam.active else 'Cerrado' }}</span></td>
+        <td class="date-cell">{{ exam.created_at }}</td>
+        <td><div class="row-actions"><a class="action-link results-link" href="{{ url_for('exam_grades',exam_id=exam.id) }}">Calificaciones</a><a class="action-link" href="{{ url_for('edit_exam',exam_id=exam.id) }}">Editar</a><form method="post" action="{{ url_for('toggle_exam',exam_id=exam.id) }}"><button class="action-link {{ 'close-action' if exam.active else 'publish-action' }}" type="submit">{{ 'Cerrar' if exam.active else 'Publicar' }}</button></form></div></td>
+      </tr>
+      {% endfor %}
+      </tbody></table></div>
+      <div class="table-empty" id="noMatches" hidden>No se encontraron exámenes con esos filtros.</div>
+      {% else %}
+      <div class="dash-empty"><div class="empty-icon">▤</div><h3>Aún no tienes exámenes</h3><p>Comienza creando tu primera evaluación a partir de una plantilla de Excel.</p><a class="dash-create" href="{{ url_for('new_exam') }}">＋ Crear mi primer examen</a></div>
+      {% endif %}
+      <div class="table-footer"><span>Mostrando <strong id="visibleCount">{{ exams|length }}</strong> de {{ exams|length }} exámenes</span><span>Instituto Tepeyac · Panel del maestro</span></div>
+    </section>
+    <footer class="dash-footer">© {{ 2026 }} Instituto Tepeyac · Sistema de evaluación</footer>
+  </section>
+</div>
+<script>
+(function(){
+ const search=document.getElementById('examSearch'), filter=document.getElementById('examFilter');
+ const rows=Array.from(document.querySelectorAll('#examTable tbody tr'));
+ const count=document.getElementById('visibleCount'), empty=document.getElementById('noMatches');
+ function apply(){
+  const q=(search?.value||'').trim().toLocaleLowerCase('es');
+  const state=filter?.value||'all'; let visible=0;
+  rows.forEach(row=>{
+   const matchName=(row.dataset.title||'').includes(q);
+   const matchState=state==='all'||row.dataset.status===state;
+   const show=matchName&&matchState; row.hidden=!show; if(show) visible++;
+  });
+  if(count) count.textContent=visible;
+  if(empty) empty.hidden=visible!==0;
+ }
+ search?.addEventListener('input',apply); filter?.addEventListener('change',apply);
+})();
+</script>
+{% endblock %}
