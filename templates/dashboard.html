@@ -37,7 +37,7 @@
         <td><span class="submission-count">{{ exam.submissions }}</span> <span class="muted">envíos</span></td>
         <td><span class="status-tag {{ 'status-active' if exam.active else 'status-closed' }}"><i></i>{{ 'Publicado' if exam.active else 'Cerrado' }}</span></td>
         <td class="date-cell">{{ exam.created_at }}</td>
-        <td><div class="row-actions"><a class="action-link results-link" href="{{ url_for('exam_grades',exam_id=exam.id) }}">Calificaciones</a><a class="action-link" href="{{ url_for('edit_exam',exam_id=exam.id) }}">Editar</a><form method="post" action="{{ url_for('toggle_exam',exam_id=exam.id) }}"><button class="action-link {{ 'close-action' if exam.active else 'publish-action' }}" type="submit">{{ 'Cerrar' if exam.active else 'Publicar' }}</button></form></div></td>
+        <td><div class="row-actions"><button class="action-link copy-exam-link" type="button" data-url="{{ request.url_root.rstrip('/') }}{{ url_for('take_exam',slug=exam.slug) }}" aria-label="Copiar enlace del examen {{ exam.title }}">▢ Copiar enlace</button><a class="action-link results-link" href="{{ url_for('exam_grades',exam_id=exam.id) }}">Calificaciones</a><a class="action-link" href="{{ url_for('edit_exam',exam_id=exam.id) }}">Editar</a><form method="post" action="{{ url_for('toggle_exam',exam_id=exam.id) }}"><button class="action-link {{ 'close-action' if exam.active else 'publish-action' }}" type="submit">{{ 'Cerrar' if exam.active else 'Publicar' }}</button></form></div></td>
       </tr>
       {% endfor %}
       </tbody></table></div>
@@ -67,6 +67,29 @@
   if(empty) empty.hidden=visible!==0;
  }
  search?.addEventListener('input',apply); filter?.addEventListener('change',apply);
+ document.querySelectorAll('.copy-exam-link').forEach(button=>{
+  button.addEventListener('click',async()=>{
+   const url=button.dataset.url;
+   const original=button.textContent;
+   try{
+    if(navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(url); }
+    else{
+     const helper=document.createElement('textarea');
+     helper.value=url; helper.setAttribute('readonly','');
+     helper.style.position='fixed'; helper.style.opacity='0';
+     document.body.appendChild(helper); helper.select();
+     const copied=document.execCommand('copy'); helper.remove();
+     if(!copied) throw new Error('No se pudo copiar');
+    }
+    button.textContent='✓ Enlace copiado';
+    button.classList.add('copied');
+   }catch(error){
+    button.textContent='No se pudo copiar';
+    button.classList.add('copy-error');
+   }
+   setTimeout(()=>{button.textContent=original;button.classList.remove('copied','copy-error');},2200);
+  });
+ });
 })();
 </script>
 {% endblock %}
